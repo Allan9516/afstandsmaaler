@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1015">
+<title>Afstandsmåler</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1015;--panel:#151c24;--ink:#eef3f7;--dim:#93a1ae;--ok:#2fd27a;--warn:#ffb020;--bad:#ff3b3b;--line:#26313c}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:10px 16px;cursor:pointer}
+button.main{background:var(--ok);color:#04140b;border:0;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+input{font-size:16px;background:#0e141a;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+.big{font-family:"Barlow Condensed",sans-serif;font-weight:700;line-height:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#app{position:fixed;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto}
+#stage{position:relative;background:#000;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+#vid{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+#status{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;font-size:14px;pointer-events:none}
+#status span{background:rgba(0,0,0,.55);padding:4px 10px;border-radius:999px}
+#gear{position:absolute;right:10px;bottom:10px;width:48px;height:48px;padding:0;font-size:22px;background:rgba(0,0,0,.55)}
+#bClip{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.6);border-color:var(--bad);color:#fff;font-weight:600}
+#bClip.on{background:var(--bad)}
+#toast{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 50px);transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;max-width:92%;font-size:15px}
+#toast[hidden]{display:none}
+#rec{color:var(--bad)}
+#hud{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:1px;background:var(--line);padding-bottom:env(safe-area-inset-bottom);transition:background .2s}
+#hud div{background:var(--bg);padding:10px 14px}
+#hud small{display:block;color:var(--dim);font-size:13px}
+#gap{font-size:clamp(48px,14vw,96px)}
+#dist,#spd{font-size:clamp(32px,9vw,60px)}
+#hud[data-s=ok] #gap{color:var(--ok)}
+#hud[data-s=warn] #gap{color:var(--warn)}
+#hud[data-s=bad]{background:var(--bad)}
+#hud[data-s=bad] #gap{color:var(--bad)}
+</style>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <video id="vid" playsinline muted></video>
+    <div id="status"><span id="st">Ikke startet</span><span id="rec" hidden>● Optager</span><span id="gps">GPS: –</span></div>
+    <button id="gear" aria-label="Indstillinger">⚙</button>
+    <button id="bClip" hidden>● Gem klip</button>
+    <div id="toast" hidden></div>
+  </div>
+  <div id="hud" data-s="none">
+    <div><small>Afstand i tid</small><span id="gap" class="big">–</span></div>
+    <div><small>Afstand</small><span id="dist" class="big">–</span></div>
+    <div><small>Fart</small><span id="spd" class="big">–</span></div>
+  </div>
+</div>
+
+<style>
+.sheet{position:fixed;inset:0;background:rgba(5,8,11,.92);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+.sheet[hidden]{display:none}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px;max-width:460px;width:100%}
+.card h1{font-family:"Barlow Condensed",sans-serif;font-size:40px;line-height:1.05;margin:0 0 8px}
+.card h2{font-size:18px;margin:18px 0 6px}
+.card p{color:var(--dim);margin:0 0 14px;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}
+.row>*{flex:1 1 140px}
+label{display:block;font-size:14px;color:var(--dim);margin-bottom:4px}
+.note{font-size:13px;color:var(--dim)}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px}
+.chk input{width:22px;height:22px}
+</style>
+<div class="sheet" id="startSheet">
+  <div class="card">
+    <h1>Afstandsmåler</h1>
+    <p>Kameraet finder bilen foran og regner afstanden ud i meter og sekunder. Sæt telefonen i en holder med kameraet lige frem.</p>
+    <div class="row">
+      <button class="main" id="bCam">Start kamera</button>
+      <button id="bVid">Test med en video</button>
+    </div>
+    <input type="file" id="file" accept="video/*" hidden>
+    <p class="note">Kun en hjælp – stol ikke på den. Hold selv mindst 2 sekunders afstand. Skærmen skal være tændt og siden åben, mens du kører.</p>
+  </div>
+</div>
+
+<div class="sheet" id="setSheet" hidden>
+  <div class="card">
+    <h1>Indstillinger</h1>
+    <h2>Kalibrering</h2>
+    <p>Holder du bag en bil og kender afstanden (f.eks. målt med skridt), så skriv den her, og tryk Kalibrér, mens bilen er markeret.</p>
+    <div class="row">
+      <div><label for="calD">Kendt afstand (m)</label><input id="calD" type="number" inputmode="decimal" value="10" min="2" max="60"></div>
+      <div style="align-self:end"><button id="bCal">Kalibrér</button></div>
+    </div>
+    <p class="note" id="calInfo"></p>
+    <h2>Advarsel</h2>
+    <div class="row">
+      <div><label for="thr">Advar under (sekunder)</label><input id="thr" type="number" inputmode="decimal" value="2" step="0.1" min="0.5" max="4"></div>
+      <div><label for="man">Testfart uden GPS (km/t)</label><input id="man" type="number" inputmode="numeric" value="0" min="0" max="200"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="snd" checked> Bip ved for kort afstand</label>
+    <h2>Hændelsesoptagelse</h2>
+    <p>Siden gemmer hele tiden de seneste 10–20 sekunder. Sker der noget, fortsætter den 10 sekunder mere og gemmer klippet på telefonen.</p>
+    <label class="chk"><input type="checkbox" id="aShock" checked> Gem ved hård opbremsning eller stød</label>
+    <div class="row">
+      <div><label for="shock">Følsomhed (m/s², lavere = mere følsom)</label><input id="shock" type="number" inputmode="decimal" value="7" step="0.5" min="3" max="30"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="aClose"> Gem også ved meget tæt afstand (under 0,6 s)</label>
+    <p class="note" id="recInfo"></p>
+    <div class="row">
+      <button id="bReset">Nulstil kalibrering</button>
+      <button class="main" id="bClose">Færdig</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const vid = $('vid'), cv = $('cv'), ctx = cv.getContext('2d');
+const WIDTH = {car: 1.8, truck: 2.5, bus: 2.55};          // typisk bredde i meter
+const DEF_F = 0.5 / Math.tan(32.5 * Math.PI / 180);       // ca. 65° synsvinkel
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('afst_' + k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('afst_' + k, JSON.stringify(v)); }catch(e){} }
+};
+let fRatio = store.get('f', DEF_F);
+let model = null, running = false, target = null, distS = null, lastSeen = 0;
+let gpsSpeed = null, lastPos = null, audio = null, lastBeep = 0, wake = null;
+
+$('thr').value = store.get('thr', 2);
+$('snd').checked = store.get('snd', true);
+['thr','man'].forEach(id => $(id).addEventListener('change', () => store.set(id, +$(id).value)));
+$('snd').addEventListener('change', () => store.set('snd', $('snd').checked));
+const calText = () => $('calInfo').textContent = fRatio === DEF_F ? 'Bruger standardværdi (ikke kalibreret).' : 'Kalibreret (faktor ' + fRatio.toFixed(3) + ').';
+calText();
+
+function status(t){ $('st').textContent = t; }
+
+async function loadModel(){
+  if (model) return model;
+  status('Henter AI-model…');
+  model = await cocoSsd.load({base: 'lite_mobilenet_v2'});
+  return model;
+}
+
+function unlockAudio(){
+  try{ audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }catch(e){}
+}
+function beep(freq, ms){
+  if (!audio || !$('snd').checked) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq; o.type = 'square';
+  g.gain.setValueAtTime(0.25, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + ms / 1000);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+}
+
+async function keepAwake(){
+  try{ if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); }catch(e){}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+
+function startGps(){
+  if (!('geolocation' in navigator)){ $('gps').textContent = 'GPS: ikke muligt'; return; }
+  navigator.geolocation.watchPosition(p => {
+    let s = p.coords.speed;
+    if ((s === null || isNaN(s)) && lastPos){
+      const dt = (p.timestamp - lastPos.timestamp) / 1000;
+      const R = 6371000, toR = Math.PI / 180;
+      const dLat = (p.coords.latitude - lastPos.coords.latitude) * toR;
+      const dLon = (p.coords.longitude - lastPos.coords.longitude) * toR * Math.cos(p.coords.latitude * toR);
+      if (dt > 0) s = R * Math.hypot(dLat, dLon) / dt;
+    }
+    lastPos = p;
+    gpsSpeed = (s === null || isNaN(s)) ? null : s;
+    $('gps').textContent = 'GPS: ok';
+  }, () => { $('gps').textContent = 'GPS: ingen adgang'; }, {enableHighAccuracy: true, maximumAge: 0});
+}
+
+async function startCamera(){
+  unlockAudio(); requestMotion();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    status('Kamera kræver https (f.eks. GitHub Pages)'); return;
+  }
+  try{
+    const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}});
+    vid.srcObject = s; await vid.play();
+    $('startSheet').hidden = true;
+    startGps(); keepAwake(); startRecorder(s);
+    await loadModel(); run();
+  }catch(e){ status('Ingen kameraadgang: ' + e.name); }
+}
+
+async function startVideo(f){
+  unlockAudio();
+  vid.srcObject = null; vid.src = URL.createObjectURL(f); vid.loop = true;
+  await vid.play();
+  $('startSheet').hidden = true;
+  $('gps').textContent = 'Testfart: ' + (+$('man').value || 0) + ' km/t';
+  requestMotion();
+  await loadModel(); run();
+  if (cv.captureStream) startRecorder(cv.captureStream(15));   // i testtilstand optages skærmbilledet
+}
+
+function pickTarget(preds, vw, vh){
+  let best = null;
+  for (const p of preds){
+    if (!WIDTH[p.class] || p.score < 0.4) continue;
+    const [x, y, w, h] = p.bbox, cx = x + w / 2;
+    if (Math.abs(cx - vw / 2) > vw * 0.22) continue;      // kun i egen vognbane
+    if (w < vw * 0.03) continue;
+    if (!best || w > best.bbox[2]) best = p;
+  }
+  return best;
+}
+
+function fit(){
+  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(r.width * dpr)){ cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  const vw = vid.videoWidth, vh = vid.videoHeight;
+  const s = Math.min(cv.width / vw, cv.height / vh);
+  return {s, ox: (cv.width - vw * s) / 2, oy: (cv.height - vh * s) / 2, vw, vh};
+}
+
+function draw(t){
+  const g = fit();
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(vid, g.ox, g.oy, g.vw * g.s, g.vh * g.s);
+  // vognbanefelt
+  ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.setLineDash([8, 8]); ctx.lineWidth = 2;
+  const lx = g.ox + g.vw * g.s * 0.28, rx = g.ox + g.vw * g.s * 0.72;
+  ctx.beginPath(); ctx.moveTo(lx, g.oy); ctx.lineTo(lx, g.oy + g.vh * g.s); ctx.moveTo(rx, g.oy); ctx.lineTo(rx, g.oy + g.vh * g.s); ctx.stroke();
+  ctx.setLineDash([]);
+  if (t){
+    const [x, y, w, h] = t.bbox, col = getComputedStyle(document.documentElement).getPropertyValue(
+      $('hud').dataset.s === 'bad' ? '--bad' : $('hud').dataset.s === 'warn' ? '--warn' : '--ok');
+    ctx.strokeStyle = col; ctx.lineWidth = 4;
+    ctx.strokeRect(g.ox + x * g.s, g.oy + y * g.s, w * g.s, h * g.s);
+    if (distS){
+      ctx.fillStyle = col; ctx.font = '700 ' + Math.round(22 * (devicePixelRatio || 1)) + 'px "Barlow Condensed",sans-serif';
+      ctx.fillText(distS.toFixed(1) + ' m', g.ox + x * g.s, Math.max(24, g.oy + y * g.s - 8));
+    }
+  }
+}
+
+function speedMs(){
+  if (vid.srcObject && gpsSpeed !== null) return gpsSpeed;
+  const m = +$('man').value || 0;
+  return m > 0 ? m / 3.6 : (gpsSpeed || 0);
+}
+
+function update(){
+  const now = performance.now();
+  if (now - lastSeen > 1000) distS = null;
+  const v = speedMs(), thr = +$('thr').value || 2;
+  $('spd').textContent = v ? Math.round(v * 3.6) : '0';
+  $('dist').textContent = distS ? (distS < 10 ? distS.toFixed(1) : Math.round(distS)) + ' m' : '–';
+  let s = 'none';
+  if (distS && v > 15 / 3.6){
+    const gap = distS / v;
+    $('gap').textContent = gap.toFixed(1) + ' s';
+    s = gap < thr / 2 ? 'bad' : gap < thr ? 'warn' : 'ok';
+    if (gap < 0.6 && $('aClose').checked) trigger('tæt afstand');
+    if (s === 'bad' && now - lastBeep > 600){ beep(1200, 150); lastBeep = now; }
+    else if (s === 'warn' && now - lastBeep > 1500){ beep(800, 120); lastBeep = now; }
+  } else {
+    $('gap').textContent = distS ? 'holder' : '–';
+  }
+  $('hud').dataset.s = s;
+}
+
+async function run(){
+  if (running) return; running = true;
+  status('Kører');
+  let frames = 0, t0 = performance.now();
+  while (running){
+    if (vid.readyState >= 2 && vid.videoWidth){
+      const preds = await model.detect(vid, 10, 0.35);
+      target = pickTarget(preds, vid.videoWidth, vid.videoHeight);
+      if (target){
+        const f = fRatio * vid.videoWidth;
+        const d = f * WIDTH[target.class] / target.bbox[2];
+        distS = distS ? distS * 0.7 + d * 0.3 : d;
+        lastSeen = performance.now();
+      }
+      draw(target); update();
+      frames++;
+      if (performance.now() - t0 > 2000){ status('Kører · ' + (frames / ((performance.now() - t0) / 1000)).toFixed(0) + ' billeder/s'); frames = 0; t0 = performance.now(); }
+    }
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+
+/* ---------- Hændelsesoptagelse (rullende buffer) ---------- */
+const SEG = 10000, POST = 10000;
+let recs = [], recStream = null, recTimer = null, capturing = null, mime = '';
+['aShock','aClose'].forEach(id => { $(id).checked = store.get(id, $(id).checked); $(id).addEventListener('change', () => store.set(id, $(id).checked)); });
+$('shock').value = store.get('shock', 7);
+$('shock').addEventListener('change', () => store.set('shock', +$('shock').value));
+
+function pickMime(){
+  if (!window.MediaRecorder) return null;
+  for (const m of ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'])
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  return '';
+}
+
+function newRec(){
+  const r = {chunks: [], start: Date.now(), keep: false};
+  try{ r.mr = new MediaRecorder(recStream, mime ? {mimeType: mime, videoBitsPerSecond: 2500000} : {}); }
+  catch(e){ return; }
+  r.mr.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); };
+  r.mr.onstop = () => { if (r.keep) saveClip(r); r.chunks = []; };
+  r.mr.start(1000);
+  recs.push(r);
+  // smid optagelser væk, der er ældre end to segmenter (medmindre de skal gemmes)
+  recs = recs.filter(o => {
+    if (o.keep || Date.now() - o.start <= 2 * SEG + 500) return true;
+    try{ o.mr.stop(); }catch(e){}
+    return false;
+  });
+}
+
+function startRecorder(stream){
+  mime = pickMime();
+  if (mime === null){ $('recInfo').textContent = 'Denne browser kan ikke optage video.'; return; }
+  recStream = stream;
+  newRec();
+  recTimer = setInterval(newRec, SEG);
+  $('bClip').hidden = false;
+  $('recInfo').textContent = 'Optager i baggrunden (' + (mime || 'standardformat') + ').';
+}
+
+function trigger(why){
+  if (!recStream || capturing) return;
+  const r = recs.filter(o => o.mr.state === 'recording').sort((a, b) => a.start - b.start)[0];
+  if (!r) return;
+  r.keep = true; r.why = why; capturing = r;
+  $('rec').hidden = false; $('bClip').classList.add('on'); $('bClip').textContent = '● Gemmer…';
+  beep(600, 300);
+  setTimeout(() => { try{ r.mr.stop(); }catch(e){} }, POST);
+}
+
+function stamp(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' + p(d.getHours()) + '-' + p(d.getMinutes()) + '-' + p(d.getSeconds());
+}
+
+function saveClip(r){
+  const type = (mime || 'video/webm').split(';')[0];
+  const ext = type.includes('mp4') ? 'mp4' : 'webm';
+  const blob = new Blob(r.chunks, {type});
+  const name = 'haendelse_' + stamp() + '.' + ext;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  capturing = null; recs = recs.filter(o => o !== r);
+  $('rec').hidden = true; $('bClip').classList.remove('on'); $('bClip').textContent = '● Gem klip';
+  showToast(name, blob, type);
+}
+
+function showToast(name, blob, type){
+  const t = $('toast'); t.textContent = '';
+  const s = document.createElement('span'); s.textContent = 'Klip gemt (' + r2(blob.size) + ')'; t.appendChild(s);
+  const file = new File([blob], name, {type});
+  if (navigator.canShare && navigator.canShare({files: [file]})){
+    const b = document.createElement('button'); b.textContent = 'Del / gem i fotos';
+    b.addEventListener('click', () => navigator.share({files: [file]}).catch(() => {}));
+    t.appendChild(b);
+  }
+  const x = document.createElement('button'); x.textContent = 'OK'; x.addEventListener('click', () => t.hidden = true); t.appendChild(x);
+  t.hidden = false;
+  setTimeout(() => { t.hidden = true; }, 15000);
+}
+function r2(n){ return (n / 1048576).toFixed(1) + ' MB'; }
+
+/* stød / hård opbremsning via telefonens accelerometer */
+let motionOn = false;
+function requestMotion(){
+  try{
+    if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function')
+      DeviceMotionEvent.requestPermission().then(s => { if (s === 'granted') listenMotion(); }).catch(() => {});
+    else listenMotion();
+  }catch(e){}
+}
+function listenMotion(){
+  if (motionOn) return; motionOn = true;
+  window.addEventListener('devicemotion', e => {
+    if (!$('aShock').checked) return;
+    const a = e.acceleration;
+    if (!a || a.x === null) return;
+    const m = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+    if (m > (+$('shock').value || 7)) trigger('stød');
+  });
+}
+
+$('bClip').addEventListener('click', () => trigger('manuel'));
+$('bCam').addEventListener('click', startCamera);
+$('bVid').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => { if (e.target.files[0]) startVideo(e.target.files[0]); });
+$('gear').addEventListener('click', () => { calText(); $('setSheet').hidden = false; });
+$('bClose').addEventListener('click', () => { $('setSheet').hidden = true; });
+$('bCal').addEventListener('click', () => {
+  const d = +$('calD').value;
+  if (!target || !d){ $('calInfo').textContent = 'Ingen bil markeret lige nu – prøv igen.'; return; }
+  fRatio = d * target.bbox[2] / (WIDTH[target.class] * vid.videoWidth);
+  distS = d; store.set('f', fRatio);
+  $('calInfo').textContent = 'Kalibreret! (faktor ' + fRatio.toFixed(3) + ')';
+});
+$('bReset').addEventListener('click', () => { fRatio = DEF_F; store.set('f', DEF_F); calText(); });
+}
+</script>
+</body>
+</html>
